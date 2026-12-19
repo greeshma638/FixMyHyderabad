@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  Brain,
   Building2,
   Check,
   CheckCircle2,
@@ -23,6 +24,10 @@ import {
   analyzeImageWithGemini,
   compareIssuesWithGemini,
 } from '../api/geminiVision';
+import {
+  recallMemory,
+  retainDuplicateMemory,
+} from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRewards } from '../context/RewardsContext';
 import {
@@ -48,8 +53,11 @@ import {
 
 export default function ReportView({
   reports = [],
+  memoryOnline,
   onSubmitReport,
   onSupportReport,
+  onCorrectCategory,
+  onMemoryStatusChange,
   onNavigate,
 }) {
   const { user, isAuthenticated, openAuthModal } = useAuth();
@@ -78,6 +86,10 @@ export default function ReportView({
   const [scanStageText, setScanStageText] = useState('Analyzing image...');
   const [resultReport, setResultReport] = useState(null);
   const [rewardOutcome, setRewardOutcome] = useState(null);
+  const [recalledMemory, setRecalledMemory] = useState(null);
+  const [showFixCategory, setShowFixCategory] = useState(false);
+  const [fixingCategory, setFixingCategory] = useState(false);
+  const [correctionNote, setCorrectionNote] = useState('');
   const [duplicateResult, setDuplicateResult] = useState(null);
   const [supportStatus, setSupportStatus] = useState('');
   const [supporting, setSupporting] = useState(false);
@@ -152,8 +164,19 @@ export default function ReportView({
     }
   };
 
-  const triggerDuplicateState = (dupMatch) => {
+  const triggerDuplicateState = (dupMatch, coords = null) => {
     const attemptInfo = recordDuplicateAttempt(dupMatch.matchedReport.id);
+    const matched = dupMatch.matchedReport;
+    retainDuplicateMemory({
+      matchedId: matched.id,
+      category: matched.category,
+      severity: matched.severity,
+      area: matched.area,
+      location: matched.location || location,
+      lat: coords?.[0] ?? matched.coords?.[0],
+      lng: coords?.[1] ?? matched.coords?.[1],
+      department: matched.department,
+    });
     setDuplicateResult({
       matchedReport: dupMatch.matchedReport,
       reasonType: dupMatch.reasonType,
@@ -179,11 +202,15 @@ export default function ReportView({
     setScanStageText('Running duplicate checks...');
     setResultReport(null);
     setRewardOutcome(null);
+    setRecalledMemory(null);
+    setShowFixCategory(false);
+    setCorrectionNote('');
     setDuplicateResult(null);
     setSupportStatus('');
 
     try {
       const resolvedLocation = location.trim() || 'Hitech City, Hyderabad';
+      const resolvedArea = resolvedLocation.split(',')[0].trim();
       const resolvedCoords = resolveLocationCoords(resolvedLocation, detectedCoords);
       const storedHashes = loadStoredReportHashes();
 
@@ -214,13 +241,27 @@ export default function ReportView({
       console.log('[DuplicateCheck] Pre-Gemini duplicate result:', preDup);
 
       if (preDup) {
-        triggerDuplicateState(preDup);
+        triggerDuplicateState(preDup, resolvedCoords);
         return;
       }
 
-      // Checks 1-3 pre-checks passed -> call Gemini Vision for classification
+      // Recall Hindsight memories for this area and past corrections BEFORE calling Gemini
+      setScanStageText('Recalling area memory...');
+      const recalled = await recallMemory({
+        area: resolvedArea,
+        location: resolvedLocation,
+        lat: resolvedCoords[0],
+        lng: resolvedCoords[1],
+      });
+      onMemoryStatusChange?.(Boolean(recalled?.online));
+      setRecalledMemory(recalled);
+
+      // Checks 1-3 pre-checks passed -> call Gemini Vision with recalled context
       setScanStageText('Analyzing image...');
-      const geminiResult = await analyzeImageWithGemini(selectedFile);
+      const geminiResult = await analyzeImageWithGemini(
+        selectedFile,
+        recalled?.promptContext || ''
+      );
 
       // Check 3: Same Location + Same Category (within 100m in last 7 days)
       const locMatch = findLocationCategoryMatch({
@@ -235,13 +276,16 @@ export default function ReportView({
       console.log('[DuplicateCheck] Location+Category (100m/7d) check result:', locMatch);
 
       if (locMatch) {
-        triggerDuplicateState({
-          matchedReport: locMatch.report,
-          reasonType: 'same location',
-          reasonDetail: `Same category (${geminiResult.category}) reported ${Math.round(
-            locMatch.distanceMeters
-          )}m away within the last 7 days.`,
-        });
+        triggerDuplicateState(
+          {
+            matchedReport: locMatch.report,
+            reasonType: 'same location',
+            reasonDetail: `Same category (${geminiResult.category}) reported ${Math.round(
+              locMatch.distanceMeters
+            )}m away within the last 7 days.`,
+          },
+          resolvedCoords
+        );
         return;
       }
 
@@ -263,15 +307,18 @@ export default function ReportView({
         );
         console.log('[DuplicateCheck] AI near-match check result:', aiComparison);
         if (aiComparison.same_issue) {
-          triggerDuplicateState({
-            matchedReport: nearMatch.report,
-            reasonType: 'AI match',
-            reasonDetail:
-              aiComparison.reason ||
-              `Gemini Vision confirmed this matches ${nearMatch.report.id} (${Math.round(
-                nearMatch.distanceMeters
-              )}m away).`,
-          });
+          triggerDuplicateState(
+            {
+              matchedReport: nearMatch.report,
+              reasonType: 'AI match',
+              reasonDetail:
+                aiComparison.reason ||
+                `Gemini Vision confirmed this matches ${nearMatch.report.id} (${Math.round(
+                  nearMatch.distanceMeters
+                )}m away).`,
+            },
+            resolvedCoords
+          );
           return;
         }
       }
@@ -344,6 +391,9 @@ export default function ReportView({
     setLocationHint('');
     setResultReport(null);
     setRewardOutcome(null);
+    setRecalledMemory(null);
+    setShowFixCategory(false);
+    setCorrectionNote('');
     setDuplicateResult(null);
     setSupportStatus('');
     setAnalysisError('');
@@ -678,7 +728,124 @@ export default function ReportView({
                       <p className="text-sm leading-relaxed text-[#334155]">
                         {resultReport.description}
                       </p>
+
+                      {/* Wrong category? Fix it control */}
+                      <div className="pt-1">
+                        {!showFixCategory ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowFixCategory(true)}
+                            className="text-xs font-medium text-[#64748B] underline decoration-[#CBD5E1] underline-offset-4 transition-colors hover:text-[#047857]"
+                          >
+                            Wrong category? Fix it
+                          </button>
+                        ) : (
+                          <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAF7] p-2.5">
+                            <p className="mb-1.5 text-[11px] font-medium text-[#475569]">
+                              Select the correct category (saved to Hindsight memory):
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Garbage', 'Pothole', 'Water Leakage', 'Streetlight', 'Other']
+                                .filter((c) => c !== resultReport.category)
+                                .map((catOption) => (
+                                  <button
+                                    key={catOption}
+                                    type="button"
+                                    disabled={fixingCategory}
+                                    onClick={async () => {
+                                      if (!onCorrectCategory || fixingCategory) return;
+                                      setFixingCategory(true);
+                                      const oldCategory = resultReport.category;
+                                      try {
+                                        const res = await onCorrectCategory({
+                                          reportId: resultReport.id,
+                                          oldCategory,
+                                          newCategory: catOption,
+                                        });
+                                        if (res?.report) {
+                                          setResultReport((prev) => ({
+                                            ...prev,
+                                            category: res.report.category,
+                                            department: res.report.department,
+                                          }));
+                                        }
+                                        setCorrectionNote(
+                                          `Correction saved: AI labeled ${oldCategory}, updated to ${catOption}.`
+                                        );
+                                        setShowFixCategory(false);
+                                      } catch (err) {
+                                        setCorrectionNote(
+                                          err?.message || 'Unable to save category correction.'
+                                        );
+                                      } finally {
+                                        setFixingCategory(false);
+                                      }
+                                    }}
+                                    className="rounded-full border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#334155] transition-colors hover:border-[#047857]/40 hover:bg-[#ECFDF5] hover:text-[#047857] disabled:opacity-50"
+                                  >
+                                    {catOption}
+                                  </button>
+                                ))}
+                              <button
+                                type="button"
+                                onClick={() => setShowFixCategory(false)}
+                                className="px-2 py-1 text-[11px] text-[#64748B] hover:text-[#0F172A]"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {correctionNote && (
+                          <p className="mt-1.5 text-[11px] font-medium text-[#047857]">
+                            {correctionNote}
+                          </p>
+                        )}
+                      </div>
                     </div>
+                  </div>
+
+                  {/* Hindsight Memory Panel */}
+                  <div className="rounded-2xl border border-[#E5E7EB] bg-[#FAFAF7] p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Brain className="h-4 w-4 text-[#047857]" strokeWidth={1.85} />
+                        <span className="text-xs font-semibold text-[#0F172A]">
+                          Memory
+                        </span>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          recalledMemory?.online ?? memoryOnline
+                            ? 'bg-[#ECFDF5] text-[#047857]'
+                            : 'bg-[#FFFBEB] text-[#B45309]'
+                        }`}
+                      >
+                        {recalledMemory?.online ?? memoryOnline
+                          ? 'city-hyderabad'
+                          : 'Memory offline'}
+                      </span>
+                    </div>
+                    {recalledMemory?.online ? (
+                      recalledMemory.highlights?.length > 0 ? (
+                        <ul className="mt-2 space-y-1 text-xs text-[#334155]">
+                          {recalledMemory.highlights.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#047857]" />
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1.5 text-xs text-[#64748B]">
+                          No earlier incidents or corrections recalled for this spot yet.
+                        </p>
+                      )
+                    ) : (
+                      <p className="mt-1.5 text-xs text-[#64748B]">
+                        Memory offline — classified directly via Gemini Vision without historical recall.
+                      </p>
+                    )}
                   </div>
 
                   {/* Rewards Earned Banner */}

@@ -46,7 +46,7 @@ function stripCodeFences(raw) {
     .trim();
 }
 
-export async function analyzeImageWithGemini(file) {
+export async function analyzeImageWithGemini(file, memoryContext = '') {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
   if (!apiKey) {
     const err = new Error(
@@ -62,6 +62,10 @@ export async function analyzeImageWithGemini(file) {
 
   const { base64, mimeType } = await fileToBase64(file);
 
+  const promptText = memoryContext
+    ? `${GEMINI_PROMPT}\n\nHistorical Hyderabad civic memory (consider recurring hotspots and past classification corrections):\n${memoryContext}`
+    : GEMINI_PROMPT;
+
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
@@ -73,7 +77,7 @@ export async function analyzeImageWithGemini(file) {
       contents: [
         {
           parts: [
-            { text: GEMINI_PROMPT },
+            { text: promptText },
             {
               inline_data: {
                 mime_type: mimeType,

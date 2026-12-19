@@ -30,6 +30,13 @@ import {
   sanitizeUser,
   updateReport,
 } from './db.js';
+import {
+  checkMemoryStatus,
+  recallAreaAndCorrections,
+  retainCorrectionFact,
+  retainReportFact,
+  seedMockReportsToMemory,
+} from './memory.js';
 import { classifyCivicIssue, resolveAreaAndCoords } from './triage.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -124,6 +131,89 @@ app.get('/api/health', (_req, res) => {
     aiMode: process.env.GEMINI_API_KEY ? 'gemini-vision' : 'heuristic-triage',
     reportCount: stats.total,
   });
+});
+
+/* ---------------- Hindsight Memory Routes ---------------- */
+
+app.get('/api/memory/status', async (_req, res) => {
+  const status = await checkMemoryStatus();
+  res.json(status);
+});
+
+app.post('/api/memory/recall', requireAuth, async (req, res) => {
+  const { area, location, lat, lng } = req.body || {};
+  const existingReports = listReports();
+  const recalled = await recallAreaAndCorrections({
+    area: area || (location || 'Hitech City').split(',')[0].trim(),
+    location: location || 'Hitech City, Hyderabad',
+    lat,
+    lng,
+    existingReports,
+  });
+  res.json(recalled);
+});
+
+app.post('/api/memory/retain-duplicate', requireAuth, async (req, res) => {
+  const payload = req.body || {};
+  const outcome = await retainReportFact(
+    {
+      id: payload.matchedId || 'DUP',
+      matchedId: payload.matchedId || '',
+      category: payload.category || 'Civic Issue',
+      severity: payload.severity || 'Medium',
+      area: payload.area || 'Hyderabad',
+      location: payload.location || 'Hyderabad',
+      lat: payload.lat,
+      lng: payload.lng,
+      department: payload.department || 'GHMC',
+      status: 'Duplicate blocked',
+      createdAt: Date.now(),
+    },
+    'duplicate'
+  );
+  res.json(outcome);
+});
+
+app.post('/api/memory/correction', requireAuth, async (req, res) => {
+  const { reportId, oldCategory, newCategory } = req.body || {};
+  if (!reportId || !VALID_CATEGORIES.includes(newCategory)) {
+    res.status(400).json({
+      error: `Valid reportId and newCategory (${VALID_CATEGORIES.join(', ')}) are required.`,
+    });
+    return;
+  }
+
+  const existing = getReportById(reportId);
+  if (!existing) {
+    res.status(404).json({ error: 'Report not found.' });
+    return;
+  }
+
+  const nextDepartment = CATEGORY_CONFIG[newCategory].department;
+  const updated = updateReport(reportId, {
+    category: newCategory,
+    department: nextDepartment,
+  });
+
+  const memoryResult = await retainCorrectionFact({
+    reportId,
+    oldCategory: oldCategory || existing.category,
+    newCategory,
+    area: updated.area,
+    location: updated.location,
+    department: nextDepartment,
+  });
+
+  res.json({
+    report: updated,
+    memory: memoryResult,
+  });
+});
+
+app.post('/api/memory/seed', async (_req, res) => {
+  const allReports = listReports();
+  const seeded = await seedMockReportsToMemory(allReports);
+  res.json(seeded);
 });
 
 /* ---------------- Auth Routes ---------------- */
@@ -302,16 +392,19 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res, n
       reporterName: req.user.name,
     });
 
+    const memoryRetain = await retainReportFact(created, 'verified');
+
     res.status(201).json({
       report: created,
       stats: getStats(),
+      memory: memoryRetain,
     });
   } catch (err) {
     next(err);
   }
 });
 
-app.patch('/api/reports/:id', requireAuth, requireAdmin, (req, res) => {
+app.patch('/api/reports/:id', requireAuth, requireAdmin, async (req, res) => {
   const { status, severity } = req.body || {};
 
   if (status !== undefined && !VALID_STATUSES.includes(status)) {
@@ -334,9 +427,15 @@ app.patch('/api/reports/:id', requireAuth, requireAdmin, (req, res) => {
     return;
   }
 
+  let memoryRetain = null;
+  if (status === 'Resolved') {
+    memoryRetain = await retainReportFact(updated, 'resolved');
+  }
+
   res.json({
     report: updated,
     stats: getStats(),
+    memory: memoryRetain,
   });
 });
 

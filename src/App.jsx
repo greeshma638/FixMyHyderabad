@@ -11,7 +11,10 @@ import { useRewards } from './context/RewardsContext';
 import {
   createReport as apiCreateReport,
   deleteReportById as apiDeleteReport,
+  fetchMemoryStatus,
   fetchReports as apiFetchReports,
+  seedMemory as apiSeedMemory,
+  submitCategoryCorrection as apiSubmitCorrection,
   updateReportStatus as apiUpdateReportStatus,
   upvoteReportById as apiUpvoteReport,
 } from './api/client';
@@ -33,6 +36,12 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [apiError, setApiError] = useState('');
   const [focusedReportId, setFocusedReportId] = useState(null);
+  const [memoryOnline, setMemoryOnline] = useState(null);
+
+  const refreshMemoryStatus = useCallback(async () => {
+    const status = await fetchMemoryStatus();
+    setMemoryOnline(Boolean(status?.online));
+  }, []);
 
   const loadReports = useCallback(async () => {
     setIsLoading(true);
@@ -53,7 +62,8 @@ export default function App() {
 
   useEffect(() => {
     loadReports();
-  }, [loadReports]);
+    refreshMemoryStatus();
+  }, [loadReports, refreshMemoryStatus]);
 
   const handleNavigate = (page, reportId = null) => {
     setActivePage(page);
@@ -64,6 +74,9 @@ export default function App() {
   const handleSubmitReport = async (payload) => {
     const data = await apiCreateReport(payload);
     if (data?.report) {
+      if (data.memory) {
+        setMemoryOnline(Boolean(data.memory.online));
+      }
       const savedReport = storeReportHashRecord({
         report: data.report,
         imageHash: payload.imageHash,
@@ -81,6 +94,40 @@ export default function App() {
     throw new Error('Server did not return a created report.');
   };
 
+  const handleCorrectCategory = async ({ reportId, oldCategory, newCategory }) => {
+    const res = await apiSubmitCorrection({ reportId, oldCategory, newCategory });
+    if (res?.memory) {
+      setMemoryOnline(Boolean(res.memory.online));
+    }
+    if (res?.report) {
+      setReports((prev) =>
+        prev.map((item) =>
+          item.id === reportId
+            ? {
+                ...item,
+                category: res.report.category,
+                department: res.report.department,
+              }
+            : item
+        )
+      );
+      storeReportHashRecord({
+        report: {
+          ...res.report,
+          imageUrl: res.report.imageUrl,
+          thumbUrl: res.report.thumbUrl,
+        },
+      });
+    }
+    return res;
+  };
+
+  const handleSeedMemory = async () => {
+    const res = await apiSeedMemory();
+    setMemoryOnline(Boolean(res?.online));
+    return res;
+  };
+
   const handleSupportReport = async (targetReport) => {
     const rewardResult = supportExistingReport(targetReport, user);
     if (rewardResult.alreadySupported) {
@@ -95,7 +142,6 @@ export default function App() {
         );
       }
     } catch {
-      // Fallback local increment if backend token expired
       setReports((prev) =>
         prev.map((item) =>
           item.id === targetReport.id
@@ -111,6 +157,9 @@ export default function App() {
   const handleUpdateStatus = async (id, status) => {
     const data = await apiUpdateReportStatus(id, status);
     if (data?.report) {
+      if (data.memory) {
+        setMemoryOnline(Boolean(data.memory.online));
+      }
       setReports((prev) =>
         prev.map((item) => (item.id === id ? data.report : item))
       );
@@ -131,6 +180,7 @@ export default function App() {
         activePage={activePage}
         onNavigate={(page) => handleNavigate(page, null)}
         reportCount={reports.length}
+        memoryOnline={memoryOnline}
       />
 
       {apiError && (
@@ -150,8 +200,11 @@ export default function App() {
         {activePage === 'report' && (
           <ReportView
             reports={reports}
+            memoryOnline={memoryOnline}
             onSubmitReport={handleSubmitReport}
             onSupportReport={handleSupportReport}
+            onCorrectCategory={handleCorrectCategory}
+            onMemoryStatusChange={setMemoryOnline}
             onNavigate={handleNavigate}
           />
         )}
@@ -179,7 +232,7 @@ export default function App() {
         {activePage === 'rewards' && <RewardsView />}
       </main>
 
-      <Footer />
+      <Footer memoryOnline={memoryOnline} onSeedMemory={handleSeedMemory} />
       <AuthModal />
     </div>
   );

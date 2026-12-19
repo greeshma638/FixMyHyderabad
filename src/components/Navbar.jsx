@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Award,
+  Brain,
   Camera,
   LayoutDashboard,
   LogIn,
@@ -20,7 +21,12 @@ const NAV_ITEMS = [
   { id: 'rewards', label: 'Rewards', icon: Award },
 ];
 
-export default function Navbar({ activePage, onNavigate, reportCount }) {
+export default function Navbar({
+  activePage,
+  onNavigate,
+  reportCount,
+  memoryOnline,
+}) {
   const { user, isAuthenticated, isAdmin, openAuthModal, logout } = useAuth();
   const { points, rupeeBalance } = useRewards();
   const firstName = user?.name?.split(' ')[0] || 'User';
@@ -84,8 +90,17 @@ export default function Navbar({ activePage, onNavigate, reportCount }) {
             })}
           </nav>
 
-          {/* Points Pill + Auth Controls */}
+          {/* Points Pill + Memory Status + Auth Controls */}
           <div className="flex items-center gap-1.5">
+            {memoryOnline === false && (
+              <span
+                title="Hindsight memory server at HINDSIGHT_URL is offline"
+                className="hidden items-center gap-1 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1 text-[11px] font-medium text-[#B45309] lg:inline-flex"
+              >
+                <Brain className="h-3 w-3" strokeWidth={1.85} />
+                <span>Memory offline</span>
+              </span>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('rewards')}

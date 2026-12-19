@@ -1,6 +1,10 @@
 node_modules/
 dist/
 .env
+.venv-hindsight/
+.hindsight/
+.pg0/
 server/data/
 server/uploads/
+hindsight.log
 *.log

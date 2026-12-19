@@ -176,3 +176,70 @@ export async function fetchHealth() {
   if (!res.ok) throw new Error('API unreachable');
   return res.json();
 }
+
+export async function fetchMemoryStatus() {
+  try {
+    const res = await fetch('/api/memory/status');
+    if (!res.ok) return { online: false };
+    return res.json();
+  } catch {
+    return { online: false };
+  }
+}
+
+export async function recallMemory({ area, location, lat, lng }) {
+  try {
+    const res = await fetch('/api/memory/recall', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ area, location, lat, lng }),
+    });
+    if (!res.ok) {
+      return { online: false, highlights: [], promptContext: '' };
+    }
+    const data = await res.json();
+    console.log('[Hindsight recall client]', data);
+    return data;
+  } catch {
+    return { online: false, highlights: [], promptContext: '' };
+  }
+}
+
+export async function retainDuplicateMemory(payload) {
+  try {
+    const res = await fetch('/api/memory/retain-duplicate', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({ ok: false }));
+    console.log('[Hindsight retain duplicate client]', data);
+    return data;
+  } catch {
+    return { ok: false, online: false };
+  }
+}
+
+export async function submitCategoryCorrection({ reportId, oldCategory, newCategory }) {
+  const res = await fetch('/api/memory/correction', {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ reportId, oldCategory, newCategory }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to save category correction.');
+  }
+  console.log('[Hindsight retain correction client]', data);
+  return data;
+}
+
+export async function seedMemory() {
+  const res = await fetch('/api/memory/seed', {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+  });
+  const data = await res.json().catch(() => ({ ok: false, online: false }));
+  console.log('[Hindsight seed client]', data);
+  return data;
+}

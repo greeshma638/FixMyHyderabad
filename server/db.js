@@ -334,17 +334,19 @@ export function createReport(payload) {
   return getReportById(id);
 }
 
-export function updateReport(id, { status, severity } = {}) {
+export function updateReport(id, { status, severity, category, department } = {}) {
   const existing = getReportById(id);
   if (!existing) return null;
 
   const nextStatus = status ?? existing.status;
   const nextSeverity = severity ?? existing.severity;
+  const nextCategory = category ?? existing.category;
+  const nextDepartment = department ?? existing.department;
   const now = Date.now();
 
   db.prepare(
-    'UPDATE reports SET status = ?, severity = ?, updated_at = ? WHERE id = ?'
-  ).run(nextStatus, nextSeverity, now, id);
+    'UPDATE reports SET status = ?, severity = ?, category = ?, department = ?, updated_at = ? WHERE id = ?'
+  ).run(nextStatus, nextSeverity, nextCategory, nextDepartment, now, id);
 
   return getReportById(id);
 }
