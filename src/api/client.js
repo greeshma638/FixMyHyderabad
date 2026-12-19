@@ -94,6 +94,8 @@ export async function createReport({
   confidence,
   imageHash,
   dHash,
+  imageUrl,
+  thumbUrl,
 }) {
   const formData = new FormData();
   if (file) {
@@ -110,6 +112,8 @@ export async function createReport({
   }
   if (imageHash) formData.append('imageHash', String(imageHash));
   if (dHash) formData.append('dHash', String(dHash));
+  if (imageUrl) formData.append('imageUrl', String(imageUrl));
+  if (thumbUrl) formData.append('thumbUrl', String(thumbUrl));
   formData.append('analysisSource', 'gemini-vision');
   if (Array.isArray(coords) && coords.length === 2) {
     formData.append('lat', String(coords[0]));

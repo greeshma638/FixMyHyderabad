@@ -8,8 +8,8 @@ import {
   STATUS_STYLES,
   formatRelativeTime,
   getCategoryConfig,
-  getFallbackSvgDataUrl,
 } from '../data/mockReports';
+import { getReportImageSrc, handleReportImgError } from '../utils/imageMedia';
 
 function FocusController({ focusedReport, markerRefs }) {
   const map = useMap();
@@ -159,11 +159,9 @@ export default function MapView({ reports, focusedReportId, onClearFocus }) {
                   <div className="overflow-hidden bg-white">
                     <div className="relative h-32 w-full bg-[#F1F5F9]">
                       <img
-                        src={report.thumbnail}
+                        src={getReportImageSrc(report)}
                         alt={report.category}
-                        onError={(e) => {
-                          e.currentTarget.src = getFallbackSvgDataUrl(report.category);
-                        }}
+                        onError={(e) => handleReportImgError(e, report)}
                         className="h-full w-full object-cover"
                       />
                       <span className="absolute top-2.5 left-2.5 rounded-full bg-[#0F172A]/80 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-xs">

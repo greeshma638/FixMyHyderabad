@@ -41,6 +41,8 @@ db.exec(`
     description TEXT NOT NULL,
     department TEXT NOT NULL,
     thumbnail TEXT NOT NULL,
+    image_url TEXT DEFAULT NULL,
+    thumb_url TEXT DEFAULT NULL,
     note TEXT DEFAULT '',
     analysis_source TEXT NOT NULL DEFAULT 'gemini-vision',
     confidence INTEGER DEFAULT NULL,
@@ -78,6 +80,12 @@ function ensureReportUserColumns() {
   }
   if (!names.has('d_hash')) {
     db.exec('ALTER TABLE reports ADD COLUMN d_hash TEXT DEFAULT NULL');
+  }
+  if (!names.has('image_url')) {
+    db.exec('ALTER TABLE reports ADD COLUMN image_url TEXT DEFAULT NULL');
+  }
+  if (!names.has('thumb_url')) {
+    db.exec('ALTER TABLE reports ADD COLUMN thumb_url TEXT DEFAULT NULL');
   }
   db.exec(
     "UPDATE reports SET category = 'Streetlight' WHERE category = 'Broken Streetlight';" +
@@ -157,6 +165,8 @@ function mapRow(row) {
     description: row.description,
     department: row.department,
     thumbnail: row.thumbnail,
+    imageUrl: row.image_url || null,
+    thumbUrl: row.thumb_url || null,
     note: row.note || '',
     analysisSource: row.analysis_source,
     confidence: row.confidence ?? null,
@@ -292,9 +302,9 @@ export function createReport(payload) {
   db.prepare(`
     INSERT INTO reports (
       id, seq_num, category, severity, status, area, location,
-      lat, lng, description, department, thumbnail, note,
+      lat, lng, description, department, thumbnail, image_url, thumb_url, note,
       analysis_source, confidence, image_hash, d_hash, user_id, reporter_name, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     nextSeq,
@@ -308,6 +318,8 @@ export function createReport(payload) {
     payload.description,
     payload.department,
     payload.thumbnail,
+    payload.imageUrl || null,
+    payload.thumbUrl || null,
     payload.note || '',
     payload.analysisSource || 'gemini-vision',
     payload.confidence ?? null,

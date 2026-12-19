@@ -68,6 +68,8 @@ export default function App() {
         report: data.report,
         imageHash: payload.imageHash,
         dHash: payload.dHash,
+        imageUrl: payload.imageUrl,
+        thumbUrl: payload.thumbUrl,
       });
       const rewardOutcome = awardForSubmission(savedReport, reports);
       setReports((prev) => [savedReport, ...prev]);

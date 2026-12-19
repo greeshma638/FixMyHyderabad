@@ -35,8 +35,8 @@ import {
   buildSevenDaySeries,
   formatRelativeTime,
   getCategoryConfig,
-  getFallbackSvgDataUrl,
 } from '../data/mockReports';
+import { getReportThumbSrc, handleReportImgError } from '../utils/imageMedia';
 
 function AnimatedCounter({ value, duration = 650 }) {
   const [display, setDisplay] = useState(0);
@@ -561,11 +561,9 @@ export default function DashboardView({
                 >
                   <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
                     <img
-                      src={report.thumbnail}
+                      src={getReportThumbSrc(report)}
                       alt={report.category}
-                      onError={(e) => {
-                        e.currentTarget.src = getFallbackSvgDataUrl(report.category);
-                      }}
+                      onError={(e) => handleReportImgError(e, report)}
                       className="h-16 w-20 shrink-0 rounded-xl border border-[#E5E7EB] object-cover"
                     />
 

@@ -93,8 +93,8 @@ export function RewardsProvider({ children }) {
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore storage quota errors
+    } catch (err) {
+      console.warn('localStorage quota exceeded while saving rewards state:', err);
     }
   }, [state]);
 

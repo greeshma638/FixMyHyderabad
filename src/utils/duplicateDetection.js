@@ -1,4 +1,5 @@
 import { HYDERABAD_AREAS } from '../data/mockReports.js';
+import { sanitizeReportMedia } from './imageMedia.js';
 import { haversineMeters } from './rewards.js';
 
 export const REPORT_HASHES_STORAGE_KEY = 'fmh_report_hashes_v1';
@@ -30,49 +31,52 @@ export function computeDHash(file) {
       reject(new Error('No image file provided for dHash computation.'));
       return;
     }
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 9;
-        canvas.height = 8;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          reject(new Error('Canvas 2D context unavailable for dHash.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, 9, 8);
-        const { data } = ctx.getImageData(0, 0, 9, 8);
-
-        const gray = [];
-        for (let i = 0; i < 9 * 8; i += 1) {
-          const r = data[i * 4];
-          const g = data[i * 4 + 1];
-          const b = data[i * 4 + 2];
-          gray.push(0.299 * r + 0.587 * g + 0.114 * b);
-        }
-
-        let bits = 0n;
-        for (let y = 0; y < 8; y += 1) {
-          for (let x = 0; x < 8; x += 1) {
-            const left = gray[y * 9 + x];
-            const right = gray[y * 9 + x + 1];
-            bits = (bits << 1n) | (left > right ? 1n : 0n);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 9;
+          canvas.height = 8;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            reject(new Error('Canvas 2D context unavailable for dHash.'));
+            return;
           }
+          ctx.drawImage(img, 0, 0, 9, 8);
+          const { data } = ctx.getImageData(0, 0, 9, 8);
+
+          const gray = [];
+          for (let i = 0; i < 9 * 8; i += 1) {
+            const r = data[i * 4];
+            const g = data[i * 4 + 1];
+            const b = data[i * 4 + 2];
+            gray.push(0.299 * r + 0.587 * g + 0.114 * b);
+          }
+
+          let bits = 0n;
+          for (let y = 0; y < 8; y += 1) {
+            for (let x = 0; x < 8; x += 1) {
+              const left = gray[y * 9 + x];
+              const right = gray[y * 9 + x + 1];
+              bits = (bits << 1n) | (left > right ? 1n : 0n);
+            }
+          }
+          resolve(bits.toString(16).padStart(16, '0').toLowerCase());
+        } catch (err) {
+          reject(err);
         }
-        resolve(bits.toString(16).padStart(16, '0').toLowerCase());
-      } catch (err) {
-        reject(err);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
+      };
+      img.onerror = () => {
+        reject(new Error('Failed to decode image for perceptual hashing.'));
+      };
+      img.src = String(reader.result || '');
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error('Failed to decode image for perceptual hashing.'));
+    reader.onerror = () => {
+      reject(new Error('Failed to read image for perceptual hashing.'));
     };
-    img.src = objectUrl;
+    reader.readAsDataURL(file);
   });
 }
 
@@ -169,17 +173,60 @@ export function loadSavedReportsFromStorage() {
     const raw = window.localStorage.getItem(SAVED_REPORTS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(sanitizeReportMedia) : [];
   } catch {
     return [];
   }
 }
 
 export function saveReportsToStorage(reports = []) {
-  try {
-    window.localStorage.setItem(SAVED_REPORTS_STORAGE_KEY, JSON.stringify(reports));
-  } catch {
-    // ignore storage errors
+  let working = reports.map(sanitizeReportMedia);
+
+  for (let attempt = 0; attempt <= working.length; attempt += 1) {
+    try {
+      window.localStorage.setItem(SAVED_REPORTS_STORAGE_KEY, JSON.stringify(working));
+      return;
+    } catch (err) {
+      // Find oldest user-submitted report that still holds a full-size imageUrl
+      let oldestIdx = -1;
+      let oldestTime = Infinity;
+      for (let i = 0; i < working.length; i += 1) {
+        const r = working[i];
+        const isUserReport = r?.analysisSource !== 'seed';
+        const hasFullImage =
+          (typeof r?.imageUrl === 'string' && r.imageUrl.length > 0) ||
+          (typeof r?.thumbnail === 'string' && r.thumbnail.startsWith('data:'));
+        if (isUserReport && hasFullImage) {
+          const ts = Number(r.createdAt || 0);
+          if (ts <= oldestTime) {
+            oldestTime = ts;
+            oldestIdx = i;
+          }
+        }
+      }
+
+      if (oldestIdx === -1) {
+        console.warn(
+          'localStorage quota exceeded while saving reports and no further full-size images could be evicted:',
+          err
+        );
+        return;
+      }
+
+      const target = working[oldestIdx];
+      console.warn(
+        `localStorage quota exceeded; removing full-size imageUrl from oldest report ${target.id} (keeping thumbUrl).`
+      );
+      working = working.map((item, idx) =>
+        idx === oldestIdx
+          ? {
+              ...item,
+              imageUrl: null,
+              thumbnail: item.thumbUrl || null,
+            }
+          : item
+      );
+    }
   }
 }
 
@@ -189,7 +236,8 @@ export function syncReportHashes(reports = []) {
   const savedById = Object.fromEntries(savedList.map((r) => [r.id, r]));
   let mapChanged = false;
 
-  const enrichedReports = reports.map((report) => {
+  const enrichedReports = reports.map((rawReport) => {
+    const report = sanitizeReportMedia(rawReport);
     if (!report?.id) return report;
     const lat = Number(
       Array.isArray(report.coords) ? report.coords[0] : report.lat
@@ -216,6 +264,13 @@ export function syncReportHashes(reports = []) {
         deterministicSeedDHash(seedKey)
     ).toLowerCase();
 
+    const imageUrl = report.imageUrl || existingSavedEntry?.imageUrl || null;
+    const thumbUrl = report.thumbUrl || existingSavedEntry?.thumbUrl || null;
+    const shortThumb =
+      typeof report.thumbnail === 'string' && !report.thumbnail.startsWith('data:')
+        ? report.thumbnail
+        : '';
+
     if (
       !existingMapEntry ||
       existingMapEntry.imageHash !== imageHash ||
@@ -231,7 +286,7 @@ export function syncReportHashes(reports = []) {
         lat,
         lng,
         category: report.category,
-        thumbnail: report.thumbnail,
+        thumbnail: shortThumb,
         createdAt: report.createdAt,
       };
       mapChanged = true;
@@ -241,6 +296,8 @@ export function syncReportHashes(reports = []) {
       ...report,
       lat,
       lng,
+      imageUrl,
+      thumbUrl,
       imageHash,
       dHash,
     };
@@ -253,37 +310,53 @@ export function syncReportHashes(reports = []) {
   return { enrichedReports, hashMap };
 }
 
-export function storeReportHashRecord({ report, imageHash, dHash }) {
+export function storeReportHashRecord({
+  report,
+  imageHash,
+  dHash,
+  imageUrl,
+  thumbUrl,
+}) {
+  const clean = sanitizeReportMedia(report);
   const hashMap = loadStoredReportHashes();
   const lat = Number(
-    Array.isArray(report.coords) ? report.coords[0] : report.lat
+    Array.isArray(clean.coords) ? clean.coords[0] : clean.lat
   );
   const lng = Number(
-    Array.isArray(report.coords) ? report.coords[1] : report.lng
+    Array.isArray(clean.coords) ? clean.coords[1] : clean.lng
   );
-  const normalizedSha = String(imageHash || report.imageHash || '').toLowerCase();
-  const normalizedDHash = String(dHash || report.dHash || '').toLowerCase();
+  const normalizedSha = String(imageHash || clean.imageHash || '').toLowerCase();
+  const normalizedDHash = String(dHash || clean.dHash || '').toLowerCase();
+  const finalImageUrl = imageUrl || clean.imageUrl || null;
+  const finalThumbUrl = thumbUrl || clean.thumbUrl || null;
+  const shortThumb =
+    typeof clean.thumbnail === 'string' && !clean.thumbnail.startsWith('data:')
+      ? clean.thumbnail
+      : '';
 
-  hashMap[report.id] = {
-    id: report.id,
+  hashMap[clean.id] = {
+    id: clean.id,
     imageHash: normalizedSha,
     dHash: normalizedDHash,
     lat,
     lng,
-    category: report.category,
-    thumbnail: report.thumbnail,
-    createdAt: report.createdAt,
+    category: clean.category,
+    thumbnail: shortThumb,
+    createdAt: clean.createdAt,
   };
   saveStoredReportHashes(hashMap);
 
   const enrichedReport = {
-    ...report,
+    ...clean,
     lat,
     lng,
+    imageUrl: finalImageUrl,
+    thumbUrl: finalThumbUrl,
+    thumbnail: finalImageUrl || clean.thumbnail || finalThumbUrl,
     imageHash: normalizedSha,
     dHash: normalizedDHash,
   };
-  const saved = loadSavedReportsFromStorage().filter((r) => r.id !== report.id);
+  const saved = loadSavedReportsFromStorage().filter((r) => r.id !== clean.id);
   saveReportsToStorage([enrichedReport, ...saved]);
 
   return enrichedReport;

@@ -54,7 +54,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 10 * 1024 * 1024, fieldSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (!file.mimetype.startsWith('image/')) {
       cb(new Error('Only image uploads (JPG, PNG, WebP) are supported.'));
@@ -246,6 +246,14 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res, n
       typeof req.body.dHash === 'string' && req.body.dHash.trim()
         ? req.body.dHash.trim().toLowerCase()
         : null;
+    const reqImageUrl =
+      typeof req.body.imageUrl === 'string' && req.body.imageUrl.trim()
+        ? req.body.imageUrl.trim()
+        : null;
+    const reqThumbUrl =
+      typeof req.body.thumbUrl === 'string' && req.body.thumbUrl.trim()
+        ? req.body.thumbUrl.trim()
+        : null;
 
     if (reqCat && VALID_CATEGORIES.includes(reqCat) && reqDesc) {
       classification = {
@@ -282,7 +290,9 @@ app.post('/api/reports', requireAuth, upload.single('image'), async (req, res, n
       lng,
       description: classification.description,
       department: classification.department,
-      thumbnail,
+      thumbnail: reqImageUrl || thumbnail,
+      imageUrl: reqImageUrl || thumbnail,
+      thumbUrl: reqThumbUrl || reqImageUrl || thumbnail,
       note,
       analysisSource: classification.analysisSource,
       confidence: classification.confidence,

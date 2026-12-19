@@ -35,10 +35,15 @@ import {
 } from '../utils/duplicateDetection';
 import { formatDateTime, pointsToRupees } from '../utils/rewards';
 import {
+  getReportImageSrc,
+  getReportThumbSrc,
+  handleReportImgError,
+  resizeImageToJpegDataUrls,
+} from '../utils/imageMedia';
+import {
   HYDERABAD_AREAS,
   SEVERITY_STYLES,
   getCategoryConfig,
-  getFallbackSvgDataUrl,
 } from '../data/mockReports';
 
 export default function ReportView({
@@ -62,6 +67,7 @@ export default function ReportView({
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
+  const [resizedMedia, setResizedMedia] = useState({ imageUrl: null, thumbUrl: null });
   const [fileName, setFileName] = useState('');
   const [location, setLocation] = useState('Hitech City, Hyderabad');
   const [detectedCoords, setDetectedCoords] = useState(null);
@@ -77,7 +83,7 @@ export default function ReportView({
   const [supporting, setSupporting] = useState(false);
   const [analysisError, setAnalysisError] = useState('');
 
-  const handleFile = (file) => {
+  const handleFile = async (file) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setAnalysisError('Please choose a JPG, PNG, or WebP image file.');
@@ -86,14 +92,21 @@ export default function ReportView({
     setAnalysisError('');
     setDuplicateResult(null);
     setSupportStatus('');
+    setResultReport(null);
     setSelectedFile(file);
     setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      setImagePreview(e.target?.result || null);
-      setResultReport(null);
-    };
-    reader.readAsDataURL(file);
+
+    try {
+      const { imageUrl, thumbUrl } = await resizeImageToJpegDataUrls(file);
+      setResizedMedia({ imageUrl, thumbUrl });
+      setImagePreview(imageUrl);
+    } catch (err) {
+      console.error('Failed to process uploaded image:', err);
+      setSelectedFile(null);
+      setResizedMedia({ imageUrl: null, thumbUrl: null });
+      setImagePreview(null);
+      setAnalysisError(err?.message || 'Unable to process uploaded image.');
+    }
   };
 
   const handleUseMyLocation = () => {
@@ -263,7 +276,12 @@ export default function ReportView({
         }
       }
 
-      // All 4 checks passed -> Persist report with hashes and award points
+      // All 4 checks passed -> Persist report with hashes + resized JPEG data URLs and award points
+      const media =
+        resizedMedia.imageUrl && resizedMedia.thumbUrl
+          ? resizedMedia
+          : await resizeImageToJpegDataUrls(selectedFile);
+
       const { report: created, rewardOutcome: outcome } = await onSubmitReport({
         file: selectedFile,
         location: resolvedLocation,
@@ -276,11 +294,15 @@ export default function ReportView({
         confidence: geminiResult.confidence,
         imageHash,
         dHash,
+        imageUrl: media.imageUrl,
+        thumbUrl: media.thumbUrl,
       });
 
       setResultReport({
         ...created,
-        thumbnail: imagePreview || created.thumbnail,
+        imageUrl: media.imageUrl,
+        thumbUrl: media.thumbUrl,
+        thumbnail: media.imageUrl,
         confidence: created.confidence ?? geminiResult.confidence,
       });
       setRewardOutcome(outcome || null);
@@ -314,6 +336,7 @@ export default function ReportView({
   const handleReset = () => {
     setSelectedFile(null);
     setImagePreview(null);
+    setResizedMedia({ imageUrl: null, thumbUrl: null });
     setFileName('');
     setNote('');
     setLocation('Hitech City, Hyderabad');
@@ -501,13 +524,11 @@ export default function ReportView({
                         Original ({duplicateResult.matchedReport.id})
                       </div>
                       <img
-                        src={duplicateResult.matchedReport.thumbnail}
+                        src={getReportThumbSrc(duplicateResult.matchedReport)}
                         alt="Existing report"
-                        onError={(e) => {
-                          e.currentTarget.src = getFallbackSvgDataUrl(
-                            duplicateResult.matchedReport.category
-                          );
-                        }}
+                        onError={(e) =>
+                          handleReportImgError(e, duplicateResult.matchedReport)
+                        }
                         className="h-32 w-full object-cover"
                       />
                       <div className="px-3 py-2 text-[11px] text-[#64748B]">
@@ -523,6 +544,9 @@ export default function ReportView({
                       <img
                         src={duplicateResult.newThumbnail}
                         alt="Uploaded duplicate"
+                        onError={(e) =>
+                          handleReportImgError(e, duplicateResult.matchedReport)
+                        }
                         className="h-32 w-full object-cover"
                       />
                       <div className="px-3 py-2 text-[11px] text-[#64748B]">
@@ -626,11 +650,9 @@ export default function ReportView({
                   {/* Preview + Key Classification */}
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                     <img
-                      src={resultReport.thumbnail}
+                      src={getReportImageSrc(resultReport)}
                       alt={resultReport.category}
-                      onError={(e) => {
-                        e.currentTarget.src = getFallbackSvgDataUrl(resultReport.category);
-                      }}
+                      onError={(e) => handleReportImgError(e, resultReport)}
                       className="h-28 w-full shrink-0 rounded-2xl border border-[#E5E7EB] object-cover sm:w-32"
                     />
                     <div className="min-w-0 flex-1 space-y-2.5">
@@ -857,6 +879,7 @@ export default function ReportView({
                       <img
                         src={imagePreview}
                         alt="Uploaded civic issue preview"
+                        onError={(e) => handleReportImgError(e, { id: 'preview', category: 'Other' })}
                         className={`h-52 w-full object-cover transition-all duration-300 sm:h-56 ${
                           isAnalyzing ? 'scale-[1.01] brightness-90' : ''
                         }`}
